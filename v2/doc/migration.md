@@ -97,6 +97,13 @@ The types keep their names. `Client.Timeout` and `Server.Timeout` are
 `*ogdl.Node`. `Server.Close` stops a server; `ServeListener` serves on a
 listener you made. A `Client` may be shared between goroutines.
 
+In a template, v1 called a remote function placed in the context as
+`func(*Graph) (*Graph, error)` with `$rf.name(args)`. In v2 place the
+`*Client` itself in the context: `$rf.name(args)` sends the same request
+(`name` with the arguments as its children) through `Client.Member`
+(since v2.3.0). A bare `Client.Call` has no members, so such a call
+evaluates to nothing.
+
 ## Templates
 
 | v1 | v2 |

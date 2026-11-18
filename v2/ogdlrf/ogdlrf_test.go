@@ -194,3 +194,47 @@ func TestNoServer(t *testing.T) {
 		t.Error("call without a server succeeded")
 	}
 }
+
+// TestTemplateMember checks that a template reaches a remote function as
+// $rf.name(args) (Client.Member), sending the request as v1 did: the function
+// name with the arguments as its children, a path argument by its value.
+func TestTemplateMember(t *testing.T) {
+	srv := &Server{Protocol: 1}
+	var got string
+	srv.AddRoute("search", func(c net.Conn, req *ogdl.Node) *ogdl.Node {
+		got = req.Out[0].Text()
+		r := &ogdl.Node{}
+		for _, a := range req.Out[0].Out {
+			r.Add("hit-" + a.ThisString())
+		}
+		return r
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.ServeListener(ln)
+	defer srv.Close()
+
+	for _, v1 := range []bool{false, true} {
+		got = ""
+		ctx := ogdl.New(nil)
+		ctx.Set("rf", &Client{Host: ln.Addr().String(), Timeout: time.Second, Protocol: 1})
+		ctx.Add("R").Add("q").Add("adc")
+
+		tp, err := ogdl.ParseTemplate("$(qq=rf.search(R.q, 'x'))$for(i,qq)[$i]$end")
+		if v1 {
+			tp, err = ogdl.ParseTemplateV1("$(qq=rf.search(R.q, 'x'))$for(i,qq)[$i]$end")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := tp.Process(ctx)
+		if err != nil {
+			t.Fatalf("v1=%v: %v", v1, err)
+		}
+		if out != "[hit-adc][hit-x]" {
+			t.Errorf("v1=%v: output %q (request %q)", v1, out, got)
+		}
+	}
+}

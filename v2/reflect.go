@@ -32,9 +32,18 @@ func isNilValue(v interface{}) bool {
 	return false
 }
 
-// memberOf resolves a member of a host value by name: a method, then an
-// exported struct field, then a map entry (Expr RFC 8.2). Child nodes are tried
-// before this, by the caller, so the tree always shadows the host value.
+// Memberer is implemented by a host value whose members are not known until
+// they are named, such as a remote function client (ogdlrf.Client), where
+// $rf.name(args) calls the remote function name. Its Member is asked before
+// the value's methods, fields and map entries; ok false falls back to them.
+type Memberer interface {
+	Member(name string) (v interface{}, ok bool)
+}
+
+// memberOf resolves a member of a host value by name: a Memberer's own
+// answer, then a method, then an exported struct field, then a map entry
+// (Expr RFC 8.2). Child nodes are tried before this, by the caller, so the
+// tree always shadows the host value.
 func memberOf(v interface{}, name string) (interface{}, bool) {
 	if v == nil || name == "" {
 		return nil, false
@@ -42,6 +51,12 @@ func memberOf(v interface{}, name string) (interface{}, bool) {
 	if _, isNode := v.(*Node); isNode {
 		// Nodes are navigated as trees, not by reflection.
 		return nil, false
+	}
+
+	if m, ok := v.(Memberer); ok && !isNilValue(v) {
+		if r, ok := m.Member(name); ok {
+			return r, true
+		}
 	}
 
 	rv := reflect.ValueOf(v)

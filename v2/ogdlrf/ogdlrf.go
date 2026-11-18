@@ -181,6 +181,43 @@ func (c *Client) Close() error {
 	return nil
 }
 
+// Member makes the remote functions callable from templates and expressions
+// (ogdl.Memberer): with a *Client in the context as rf, $rf.name(a, b) sends
+// the request
+//
+//	name
+//	  a
+//	  b
+//
+// and evaluates to the response, as ogdl v1 did for a remote function. An
+// argument that is a node with a single leaf child is sent as that child's
+// value (a path such as R.q); any other node is sent whole, and a nil
+// argument is left out.
+func (c *Client) Member(name string) (interface{}, bool) {
+	return func(args ...interface{}) (*ogdl.Node, error) {
+		f := &ogdl.Node{Data: name}
+		for _, a := range args {
+			if n, ok := a.(*ogdl.Node); ok {
+				if n == nil {
+					continue
+				}
+				if len(n.Out) == 1 && len(n.Out[0].Out) == 0 {
+					a = n.Out[0].Data
+				}
+			}
+			if a == nil {
+				continue
+			}
+			if n, ok := a.(*ogdl.Node); ok {
+				f.Out = append(f.Out, n)
+			} else {
+				f.Out = append(f.Out, &ogdl.Node{Data: a})
+			}
+		}
+		return c.Call(&ogdl.Node{Out: []*ogdl.Node{f}})
+	}, true
+}
+
 // Server serves functions by name.
 type Server struct {
 	Host       string        // host:port to listen on, for Serve
