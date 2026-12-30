@@ -1,0 +1,44 @@
+syntax = "proto3";
+
+package bench;
+
+option go_package = "github.com/rveen/ogdl/v2/bench/pb";
+
+service Bench {
+  rpc Small(SmallRequest) returns (SmallResponse);
+  rpc Typical(TypicalRequest) returns (TypicalResponse);
+  rpc List(ListRequest) returns (ListResponse);
+  rpc Blob(BlobRequest) returns (BlobResponse);
+}
+
+message SmallRequest { string id = 1; }
+message SmallResponse { string name = 1; }
+
+message TypicalRequest {
+  string id = 1;
+  string item = 2;
+  string site = 3;
+  string user = 4;
+}
+message TypicalResponse {
+  string id = 1;
+  string item = 2;
+  string site = 3;
+  string user = 4;
+  string status = 5;
+  string created = 6;
+  string carrier = 7;
+  string address = 8;
+}
+
+message ListRequest { string group = 1; }
+message Record {
+  string id = 1;
+  string name = 2;
+  string role = 3;
+  string city = 4;
+}
+message ListResponse { repeated Record records = 1; }
+
+message BlobRequest { string data = 1; }
+message BlobResponse { string data = 1; }

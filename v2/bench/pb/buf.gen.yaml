@@ -1,0 +1,14 @@
+version: v1
+plugins:
+  - plugin: go
+    out: .
+    opt: paths=source_relative
+  - plugin: go-vtproto
+    out: .
+    opt: paths=source_relative,features=marshal+unmarshal+size
+  - plugin: go-grpc
+    out: .
+    opt: paths=source_relative
+  - plugin: go-drpc
+    out: .
+    opt: paths=source_relative,protolib=github.com/rveen/ogdl/v2/bench/pb/vtcodec
