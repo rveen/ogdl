@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -235,6 +236,46 @@ func TestTemplateMember(t *testing.T) {
 		}
 		if out != "[hit-adc][hit-x]" {
 			t.Errorf("v1=%v: output %q (request %q)", v1, out, got)
+		}
+	}
+}
+
+// recorder is a connection that keeps each Write.
+type recorder struct {
+	net.Conn
+	writes [][]byte
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	r.writes = append(r.writes, append([]byte(nil), b...))
+	return len(b), nil
+}
+
+// The write buffer is reused: messages of any size, in any order and after a
+// failed one, must each be sent whole, in one Write.
+func TestWriteFrames(t *testing.T) {
+	for _, protocol := range []int{1, 2} {
+		rec := &recorder{}
+		k := newConn(rec, protocol, 200000)
+		for _, size := range []int{10, 1000, 3, 100000, 5, 0} {
+			n := &ogdl.Node{Out: []*ogdl.Node{{Data: strings.Repeat("x", size)}}}
+			want := n.Binary()
+			if protocol == 2 {
+				want = append([]byte{0, byte(len(want) >> 16), byte(len(want) >> 8), byte(len(want))}, want...)
+			}
+			if err := k.write(&ogdl.Node{Out: []*ogdl.Node{{Data: "bad\x00"}}}); err == nil {
+				t.Fatal("a text with 0x00 was sent")
+			}
+			rec.writes = nil
+			if err := k.write(n); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.writes) != 1 || string(rec.writes[0]) != string(want) {
+				t.Errorf("protocol %d, size %d: wrong frame", protocol, size)
+			}
+			if cap(k.buf) > maxKeptBuffer {
+				t.Errorf("a buffer of %d octets was kept", cap(k.buf))
+			}
 		}
 	}
 }

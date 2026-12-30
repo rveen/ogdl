@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"math/rand"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -268,5 +269,139 @@ func TestWriteBinary(t *testing.T) {
 	}
 	if err := tn(nil, tn("\x00")).WriteBinary(&buf); !errors.Is(err, ErrBinaryText) {
 		t.Errorf("got %v", err)
+	}
+}
+
+// parseByReader is ParseBinary by way of a BinaryReader.
+func parseByReader(b []byte) (*Node, error) {
+	r := NewBinaryReader(bytes.NewReader(b))
+	n, err := r.Read()
+	if err == io.EOF {
+		return nil, &BinaryError{0, io.ErrUnexpectedEOF}
+	}
+	if err == nil && r.Offset() != int64(len(b)) {
+		return nil, &BinaryError{r.Offset(), errors.New("data after the end of the stream")}
+	}
+	return n, err
+}
+
+func sameAsReader(t *testing.T, b []byte) {
+	t.Helper()
+	n, err := ParseBinary(b)
+	n2, err2 := parseByReader(b)
+	if !reflect.DeepEqual(err, err2) {
+		t.Fatalf("%x: ParseBinary error %v, BinaryReader error %v", b, err, err2)
+	}
+	if !reflect.DeepEqual(n, n2) {
+		t.Fatalf("%x: ParseBinary and BinaryReader give different trees", b)
+	}
+}
+
+// binarySeeds are streams that together use every kind of record and integer.
+func binarySeeds() [][]byte {
+	var seeds [][]byte
+	for _, n := range []*Node{
+		{},
+		{Out: []*Node{{Data: ""}, {Data: "a", Out: []*Node{{Data: "b"}, {Data: []byte{}}}}, {Data: "c"}}},
+		{Out: []*Node{{Data: []byte{0, 1, 2}}, {Data: make([]byte, 200)}, {Data: make([]byte, 0x4000)}}},
+		{Out: []*Node{{Data: make([]byte, 0x200000)}}},
+		deep(DefaultMaxDepth+1, "d"),
+	} {
+		seeds = append(seeds, n.Binary())
+	}
+	// Two chunks of data, and an integer longer than it need be.
+	return append(seeds, []byte("\x01G\x00\x01\x01\x01a\x80\x02bc\x00\x00"))
+}
+
+// ParseBinary and BinaryReader are two decoders of one format: same trees,
+// same errors, same offsets.
+func TestParseBinaryAsReader(t *testing.T) {
+	for _, s := range binarySeeds() {
+		sameAsReader(t, s)
+		sameAsReader(t, append(s[:len(s):len(s)], 0))
+		if len(s) > 1000 {
+			sameAsReader(t, s[:len(s)/2])
+			continue
+		}
+		for i := range s {
+			sameAsReader(t, s[:i])
+			m := append([]byte(nil), s...)
+			for v := 0; v < 256; v++ {
+				m[i] = byte(v)
+				sameAsReader(t, m)
+			}
+		}
+	}
+}
+
+// The tree must survive a caller that reuses its buffer.
+func TestParseBinaryCopies(t *testing.T) {
+	b := []byte("\x01G\x00\x01text\x00\x01\x01\x02ab\x00\x00")
+	n, err := ParseBinary(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range b {
+		b[i] = 'x'
+	}
+	if n.Out[0].Data != "text" || string(n.Out[1].Data.([]byte)) != "ab" {
+		t.Errorf("the tree refers to the input: %v", n.Out)
+	}
+}
+
+// Out slices share blocks: adding children to one node must not change
+// another.
+func TestParseBinaryAppend(t *testing.T) {
+	src := &Node{}
+	for i := 0; i < 50; i++ {
+		c := &Node{Data: "c"}
+		for j := 0; j < i; j++ {
+			c.Out = append(c.Out, &Node{Data: "d", Out: []*Node{{Data: "e"}}})
+		}
+		src.Out = append(src.Out, c)
+	}
+	n, err := ParseBinary(src.Binary())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var add func(*Node)
+	add = func(n *Node) {
+		for _, c := range n.Out {
+			add(c)
+		}
+		n.Out = append(n.Out, &Node{Data: "new"})
+	}
+	add(n)
+	add(src)
+	if !reflect.DeepEqual(n, src) {
+		t.Error("appending to one node changed another")
+	}
+}
+
+func FuzzParseBinary(f *testing.F) {
+	for _, s := range binarySeeds() {
+		if len(s) < 1000 {
+			f.Add(s)
+		}
+	}
+	f.Fuzz(sameAsReader)
+}
+
+func TestAppendBinary(t *testing.T) {
+	n := &Node{Out: []*Node{{Data: "a", Out: []*Node{{Data: []byte("b")}}}}}
+	for _, n := range []*Node{n, {}, nil} {
+		want, err := n.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []int{0, 100} { // with and without room
+			b, err := n.AppendBinary(append(make([]byte, 0, 4+c), "head"...))
+			if err != nil || string(b) != "head"+string(want) {
+				t.Errorf("AppendBinary = %x, %v", b, err)
+			}
+		}
+	}
+	if b, err := (&Node{Out: []*Node{{Data: "a\x00"}}}).AppendBinary([]byte("head")); b != nil || !errors.Is(err, ErrBinaryText) {
+		t.Errorf("AppendBinary = %x, %v; want ErrBinaryText", b, err)
 	}
 }

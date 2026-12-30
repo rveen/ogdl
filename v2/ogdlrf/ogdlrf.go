@@ -50,7 +50,11 @@ type conn struct {
 	r        *bufio.Reader
 	protocol int
 	max      int
+	buf      []byte // for write, reused; at most maxKeptBuffer
 }
+
+// maxKeptBuffer bounds the buffer that a connection keeps between messages.
+const maxKeptBuffer = 64 << 10
 
 func newConn(c net.Conn, protocol, max int) *conn {
 	if max <= 0 {
@@ -59,18 +63,26 @@ func newConn(c net.Conn, protocol, max int) *conn {
 	return &conn{c: c, r: bufio.NewReader(c), protocol: protocol, max: max}
 }
 
+// write sends n as one message, in one Write. The stream is encoded after the
+// space for its length, so that the message need not be copied.
 func (k *conn) write(n *ogdl.Node) error {
-	b, err := n.MarshalBinary()
+	head := 4
+	if k.protocol == 1 {
+		head = 0
+	}
+	b, err := n.AppendBinary(append(k.buf[:0], 0, 0, 0, 0)[:head])
 	if err != nil {
 		return err
 	}
+	if cap(b) <= maxKeptBuffer {
+		k.buf = b
+	}
 	if k.protocol != 1 {
-		if len(b) > k.max {
+		l := len(b) - head
+		if l > k.max {
 			return ErrTooLarge
 		}
-		var h [4]byte
-		binary.BigEndian.PutUint32(h[:], uint32(len(b)))
-		b = append(h[:], b...)
+		binary.BigEndian.PutUint32(b, uint32(l))
 	}
 	_, err = k.c.Write(b)
 	return err
