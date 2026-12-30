@@ -279,3 +279,39 @@ func TestWriteFrames(t *testing.T) {
 		}
 	}
 }
+
+// The read buffer is reused: a tree must not change when the next message is
+// read, and messages of any size must be read whole.
+func TestReadReuse(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+	sizes := []int{10, 1000, 3, 100000, 5, 500}
+	message := func(i int) *ogdl.Node {
+		s := strings.Repeat(string(rune('a'+i)), sizes[i])
+		return &ogdl.Node{Out: []*ogdl.Node{{Data: s}, {Data: []byte(s)}}}
+	}
+	go func() {
+		w := newConn(client, 2, 0)
+		for i := range sizes {
+			w.write(message(i))
+		}
+	}()
+	r := newConn(server, 2, 0)
+	var got []*ogdl.Node
+	for range sizes {
+		n, err := r.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+		if cap(r.in) > maxKeptBuffer {
+			t.Errorf("a buffer of %d octets was kept", cap(r.in))
+		}
+	}
+	for i, n := range got {
+		if string(n.Binary()) != string(message(i).Binary()) {
+			t.Errorf("message %d is wrong", i)
+		}
+	}
+}

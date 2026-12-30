@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 )
 
 // Binary OGDL: rfc/ogdl-binary-rfc.md.
@@ -45,6 +47,7 @@ func (n *Node) MarshalBinary() ([]byte, error) {
 // (encoding.BinaryAppender). It returns the extended buffer, or nil and the
 // error; the octets already in buf are not changed.
 func (n *Node) AppendBinary(buf []byte) ([]byte, error) {
+	buf = slices.Grow(buf, n.binarySize())
 	buf = append(buf, 0x01, 'G', 0x00)
 	if n == nil {
 		// Like every accessor, a nil node is an empty tree.
@@ -77,6 +80,44 @@ func (n *Node) WriteBinary(w io.Writer) error {
 	}
 	_, err = w.Write(b)
 	return err
+}
+
+// binarySize is the size of the binary stream of n: exact if all names are
+// strings, or data of less than 128 octets. It only serves to allocate, so for
+// other names it is a guess that does not convert them to text.
+func (n *Node) binarySize() int {
+	size := 4 // header and end
+	if n != nil {
+		for _, c := range n.Out {
+			size += c.binaryRecordSize(1)
+		}
+	}
+	return size
+}
+
+func (n *Node) binaryRecordSize(level int) int {
+	size := 2 // level and end
+	if level >= 0x80 {
+		size = 5
+	}
+	switch v := n.Data.(type) {
+	case string:
+		size += len(v)
+	case []byte:
+		size += 1 + len(v)
+		if len(v) >= 0x80 {
+			size += 4
+		} else if len(v) > 0 {
+			size++
+		}
+	case nil:
+	default:
+		size += 8
+	}
+	for _, c := range n.Out {
+		size += c.binaryRecordSize(level + 1)
+	}
+	return size
 }
 
 func (n *Node) appendBinary(buf []byte, level int) ([]byte, error) {
@@ -118,15 +159,7 @@ func (n *Node) appendBinary(buf []byte, level int) ([]byte, error) {
 // strings0 reports whether s cannot be a text record: it contains 0x00, or
 // begins with 0x01.
 func strings0(s string) bool {
-	if len(s) > 0 && s[0] == 0x01 {
-		return true
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] == 0x00 {
-			return true
-		}
-	}
-	return false
+	return len(s) > 0 && s[0] == 0x01 || strings.IndexByte(s, 0x00) >= 0
 }
 
 // appendBinaryInt appends the shortest encoding of v (0 <= v <= maxBinaryInt).

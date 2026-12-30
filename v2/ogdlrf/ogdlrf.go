@@ -18,6 +18,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -51,9 +52,10 @@ type conn struct {
 	protocol int
 	max      int
 	buf      []byte // for write, reused; at most maxKeptBuffer
+	in       []byte // for read, likewise
 }
 
-// maxKeptBuffer bounds the buffer that a connection keeps between messages.
+// maxKeptBuffer bounds each buffer that a connection keeps between messages.
 const maxKeptBuffer = 64 << 10
 
 func newConn(c net.Conn, protocol, max int) *conn {
@@ -101,7 +103,11 @@ func (k *conn) read() (*ogdl.Node, error) {
 	if uint64(l) > uint64(k.max) {
 		return nil, ErrTooLarge
 	}
-	b := make([]byte, l)
+	// ParseBinary copies what it keeps, so the buffer can be reused.
+	b := slices.Grow(k.in[:0], int(l))[:l]
+	if cap(b) <= maxKeptBuffer {
+		k.in = b
+	}
 	if _, err := io.ReadFull(k.r, b); err != nil {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF

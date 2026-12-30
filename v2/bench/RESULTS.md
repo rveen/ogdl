@@ -4,16 +4,16 @@ Intel i5-9400 (6 cores), Linux 7.3.9, Go 1.25.6, grpc v1.80.0, drpc v1.1.1,
 protobuf v1.36.12. Client and server share the machine and one process, over
 loopback TCP. Medians of 10 runs with `GOGC=400` (see Reliability).
 
-ogdlrf has been changed four times since the first measurement. This section
-compares the original, the current code and pbtcp; the next four give the effect
-of each change. The tables from "Round trip, one connection" on describe the
+ogdlrf has been changed six times since the first measurement. "After change 4"
+compares the original, the code of v2.4.0 and pbtcp; the sections after it give
+the effect of each change. The tables from "Round trip, one connection" on describe the
 original.
 
-## Now
+## After change 4 (v2.4.0)
 
 Runs alternated, medians of 8, `GOGC=400`:
 
-| Round trip | original | now | | pbtcp | now / pbtcp |
+| Round trip | original | v2.4.0 | | pbtcp | v2.4.0 / pbtcp |
 |---|---|---|---|---|---|
 | small | 15.8 µs | 15.3 µs | within the noise | 12.7 µs | 1.2 |
 | typical | 23.2 µs | 19.6 µs | -16% | 13.7 µs | 1.4 |
@@ -79,8 +79,36 @@ connection keeps (up to 64 KiB). Against change 3, medians of 8:
 | list round trip | 160 to 148 µs (-8%, p=0.05) | 3376 to 3352 | -25% |
 | blob round trip | 258 to 184 µs (-29%) | 37 to 27 | -26% |
 
-The gain on small is of the size of the drift between runs: "Now" does not
-confirm it.
+The gain on small is of the size of the drift between runs: "After change
+4" does not confirm it.
+
+## Change 5: looking for 0x00 with IndexByte
+
+The encoder must check that a text holds no 0x00. It now uses
+`strings.IndexByte` instead of a loop over the octets.
+
+| | before | after | |
+|---|---|---|---|
+| encode blob response, 8 runs | 30.1 µs | 10.4 µs | -65% |
+| blob round trip, 30 runs | 222 µs | 177 µs | -20% (p=0.004) |
+
+pbtcp took 98 µs for the blob round trip in the same session. The other calls
+did not change measurably.
+
+## Change 6: size first, and a reused read buffer
+
+The encoder computes the size of the stream and allocates once. ogdlrf keeps
+the read buffer of a connection, up to 64 KiB. Medians of 10 against change 5:
+
+| Encoding alone | time | allocations | octets allocated |
+|---|---|---|---|
+| typical request | 254 to 157 ns (-38%) | 5 to 1 | -61% |
+| typical response | 500 to 380 ns (-24%) | 6 to 1 | -68% |
+| list response | 18.4 to 17.0 µs (-7%) | 15 to 1 | -76% |
+| blob response | within the noise | 3 to 1 | same |
+
+No round trip changed measurably. They allocate 6 to 8% less, except blob,
+whose messages are just over the 64 KiB that a connection keeps.
 
 ## Round trip, one connection (µs)
 

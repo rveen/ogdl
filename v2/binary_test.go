@@ -405,3 +405,26 @@ func TestAppendBinary(t *testing.T) {
 		t.Errorf("AppendBinary = %x, %v; want ErrBinaryText", b, err)
 	}
 }
+
+func TestBinarySize(t *testing.T) {
+	exact := []*Node{
+		nil,
+		{},
+		tn(nil, tn("")),
+		tn(nil, tn("a", tn("bc"), tn([]byte{})), tn(strings.Repeat("x", 1000)), tn(make([]byte, 127)), tn(nil, tn("y"))),
+	}
+	for i, n := range exact {
+		if b, err := n.MarshalBinary(); err != nil || n.binarySize() != len(b) {
+			t.Errorf("tree %d: size %d, stream of %d, %v", i, n.binarySize(), len(b), err)
+		}
+	}
+	// A guess may be wrong, the stream may not.
+	n := tn(nil, tn(1234567890123), tn(true), tn(make([]byte, 300)))
+	b, err := n.MarshalBinary()
+	if m, err2 := ParseBinary(b); err != nil || err2 != nil || m.Out[0].Data != "1234567890123" || len(m.Out[2].Data.([]byte)) != 300 {
+		t.Errorf("%v, %v", err, err2)
+	}
+	if a := testing.AllocsPerRun(10, func() { exact[3].MarshalBinary() }); a != 1 {
+		t.Errorf("%v allocations, want 1", a)
+	}
+}
