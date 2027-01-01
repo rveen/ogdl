@@ -38,7 +38,8 @@ Serialization is canonical (RFC 8): two spaces per level, one node per line, LF 
 ### lexer.go — Tokenization
 `Lexer` reads from `io.Reader` and emits `Token` values carrying `Line`/`Col`. Token types: `TokenIndent`, `TokenSpace`, `TokenWord`, `TokenQuoted`, `TokenBlock`, `TokenComment`, `TokenBreak`, `TokenEOF`. Key behaviors:
 - `TokenIndent` is emitted only for a line's leading whitespace, so the parser never guesses whether spaces are indentation
-- LF, CR and CRLF are equivalent; a leading U+FEFF is skipped
+- LF, CR and CRLF are equivalent: `readRune` returns each as one `\n`, so no other code sees a CR or looks ahead for the LF; a leading U+FEFF is skipped
+- `MaxNameLength` counts characters, not bytes, and is checked on every path that adds to a word, quoted string or block
 - `readRune` rejects invalid UTF-8 and control characters other than TAB/LF/CR, so no other code path repeats the check
 - Comments follow RFC 4.6: `#` at line start or after a space, followed by a space, break or EOS
 - Quoted strings may span lines (break → LF, following indentation dropped); undefined escapes are errors, not literals

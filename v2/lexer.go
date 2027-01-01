@@ -97,6 +97,7 @@ type Lexer struct {
 	atLineStart   bool
 	atStreamStart bool
 	prevWasSpace  bool
+	afterCR       bool // the last character read from r was a CR
 
 	line int // 1-based line of the next character
 	col  int // 1-based column of the next character
@@ -164,6 +165,10 @@ func (lx *Lexer) retreat(r rune) {
 // readRune returns the next character. Control characters other than TAB, LF
 // and CR, and invalid encodings, are rejected here so that no other part of the
 // lexer has to repeat the check (RFC 3.1, 3.2).
+//
+// Every break is returned as a single LF, whether written LF, CR or CR LF (RFC
+// 4.1). The LF of a CR LF is skipped by the read that follows the CR rather than
+// by looking ahead, so an error after a CR is reported like any other.
 func (lx *Lexer) readRune() (rune, error) {
 	var r rune
 	if len(lx.pending) > 0 {
@@ -173,11 +178,20 @@ func (lx *Lexer) readRune() (rune, error) {
 		var size int
 		var err error
 		r, size, err = lx.r.ReadRune()
+		if err == nil && r == '\n' && lx.afterCR {
+			// The LF of a CR LF, whose break was already returned.
+			r, size, err = lx.r.ReadRune()
+		}
+		lx.afterCR = false
 		if err != nil {
 			return 0, err
 		}
 		if r == utf8.RuneError && size == 1 {
 			return 0, lx.errf(ErrInvalidEncoding)
+		}
+		if r == '\r' {
+			lx.afterCR = true
+			r = '\n'
 		}
 	}
 	if isCharEnd(r) {
@@ -225,12 +239,6 @@ func (lx *Lexer) NextToken() (Token, error) {
 
 	// Break: LF, CR LF and CR are equivalent (RFC 4.1).
 	if isBreak(r) {
-		if r == '\r' {
-			next, err := lx.readRune()
-			if err == nil && next != '\n' {
-				lx.unread(next)
-			}
-		}
 		lx.atLineStart = true
 		lx.prevWasSpace = false
 		return Token{Type: TokenBreak, Line: line, Col: col}, nil
@@ -324,6 +332,9 @@ func (lx *Lexer) lexWord(first rune, line, col int) (Token, error) {
 func (lx *Lexer) lexQuoted(quote rune, line, col int) (Token, error) {
 	buf := []rune{}
 	for {
+		if len(buf) > lx.MaxNameLength {
+			return Token{}, lx.errf(ErrNameTooLong)
+		}
 		r, err := lx.readRune()
 		if err == io.EOF {
 			return Token{}, &SyntaxError{Line: line, Col: col, Err: ErrUnterminatedQuoted}
@@ -339,12 +350,6 @@ func (lx *Lexer) lexQuoted(quote rune, line, col int) (Token, error) {
 		if isBreak(r) {
 			// A break contributes one LF; the indentation of the continuation
 			// line is removed (RFC 4.4.2).
-			if r == '\r' {
-				next, err := lx.readRune()
-				if err == nil && next != '\n' {
-					lx.unread(next)
-				}
-			}
 			buf = append(buf, '\n')
 			for {
 				next, err := lx.readRune()
@@ -385,9 +390,6 @@ func (lx *Lexer) lexQuoted(quote rune, line, col int) (Token, error) {
 		}
 
 		buf = append(buf, r)
-		if len(buf) > lx.MaxNameLength {
-			return Token{}, lx.errf(ErrNameTooLong)
-		}
 	}
 	lx.atLineStart = false
 	lx.prevWasSpace = false
@@ -444,16 +446,6 @@ func (lx *Lexer) readPhysicalLine() (physLine, error) {
 		}
 		if isBreak(r) {
 			raw.WriteRune(r)
-			if r == '\r' {
-				next, err := lx.readRune()
-				if err == nil {
-					if next == '\n' {
-						raw.WriteRune(next)
-					} else {
-						lx.unread(next)
-					}
-				}
-			}
 			break
 		}
 		raw.WriteRune(r)
@@ -482,6 +474,7 @@ func (lx *Lexer) ReadBlock(parentIndent int, check func(prefix string, line int)
 	base := -1
 	var lines []string
 	pendingBlanks := 0
+	size := 0                    // characters in lines, with the LF between them
 	var blankRaw strings.Builder // the pending blank lines as read, for pushBack
 
 	for {
@@ -526,6 +519,14 @@ func (lx *Lexer) ReadBlock(parentIndent int, check func(prefix string, line int)
 			return "", err
 		}
 
+		if len(lines) > 0 {
+			size++
+		}
+		size += pendingBlanks + depth - base + utf8.RuneCountInString(pl.rest)
+		if size > lx.MaxNameLength {
+			return "", lx.errf(ErrNameTooLong)
+		}
+
 		for i := 0; i < pendingBlanks; i++ {
 			lines = append(lines, "")
 		}
@@ -542,9 +543,5 @@ func (lx *Lexer) ReadBlock(parentIndent int, check func(prefix string, line int)
 	}
 
 	lx.atLineStart = true
-	s := strings.Join(lines, "\n")
-	if len(s) > lx.MaxNameLength {
-		return "", lx.errf(ErrNameTooLong)
-	}
-	return s, nil
+	return strings.Join(lines, "\n"), nil
 }
