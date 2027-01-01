@@ -218,7 +218,8 @@ func (p *Lexer) Break() bool {
 	c, _ := p.Byte()
 
 	if c == '\r' {
-		c, _ = p.Byte()
+		p.skipNL()
+		return true
 	}
 
 	if c == '\n' {
@@ -227,6 +228,14 @@ func (p *Lexer) Break() bool {
 
 	p.UnreadByte()
 	return false
+}
+
+// skipNL consumes the NL of a CR+NL, if present. To be called after reading CR.
+func (p *Lexer) skipNL() {
+	c, _ := p.Byte()
+	if c != '\n' {
+		p.UnreadByte()
+	}
 }
 
 // End returns true if the end of stream has been reached.
@@ -349,6 +358,11 @@ func (p *Lexer) Quoted(ind int) (string, bool, error) {
 		c, _ := p.Byte()
 		if IsEndChar(c) {
 			return "", false, ErrUnterminatedQuotedString
+		}
+
+		// A CR alone is a newline. In CR+NL, the NL is handled below.
+		if c == '\r' && p.PeekByte() != '\n' {
+			c = '\n'
 		}
 
 		if c == c1 && c1 == '`' {
@@ -535,7 +549,7 @@ func (p *Lexer) Block(nsp int) (string, bool) {
 	}
 	// Read NL if CR was found
 	if c == 13 {
-		p.Byte()
+		p.skipNL()
 	}
 
 	buffer := &bytes.Buffer{}
@@ -556,11 +570,8 @@ func (p *Lexer) Block(nsp int) (string, bool) {
 		// block preserves its structure, and keep looking for indented lines.
 		c, _ = p.Byte()
 		if c == 13 {
-			c, _ = p.Byte()
-			if c != 10 {
-				p.UnreadByte()
-				c = 10
-			}
+			p.skipNL()
+			c = 10
 		}
 		if c == 10 {
 			buffer.WriteByte('\n')
@@ -600,7 +611,8 @@ func (p *Lexer) Block(nsp int) (string, bool) {
 			}
 
 			if c == 13 {
-				continue
+				p.skipNL()
+				c = 10
 			}
 
 			buffer.WriteByte(c)
