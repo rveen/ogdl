@@ -303,7 +303,7 @@ enumerations and unions defined with `!type`. A name may end in `?`
 not mention are errors, which catches misspelled names; add `!any*` where
 free-form content is wanted.
 
-## Relationship to `github.com/rveen/ogdl`
+## Relationship to v1
 
 This package is a re-implementation from specification, not a fork. It
 intentionally differs from the earlier `rveen/ogdl` package in several places:
